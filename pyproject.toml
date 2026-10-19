@@ -9,7 +9,7 @@ description = "Semi-synthetic spatial transcriptomics simulations with known con
 readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "GPL-3.0-or-later" }
-authors = [{ name = "Tanpopo contributors" }]
+authors = [{ name = "Matthew Ceko", email = "matthew.ceko@petermac.org" }]
 dependencies = [
   "numpy>=1.24",
   "scipy>=1.10",
@@ -18,7 +18,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8", "black>=24", "build>=1"]
+dev = ["pytest>=8", "ruff>=0.6", "build>=1"]
 
 [project.scripts]
 tanpopo-sim = "tanpopo_sim.cli:app"
@@ -26,5 +26,10 @@ tanpopo-sim = "tanpopo_sim.cli:app"
 [tool.setuptools.packages.find]
 where = ["src"]
 
-[tool.black]
+[tool.ruff]
 line-length = 99
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I"]
+ignore = ["E501"]

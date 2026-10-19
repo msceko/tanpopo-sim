@@ -37,7 +37,6 @@ from .metrics import (
 from .niche import knn_weight_matrix, neighbour_exposure, simulate_niche_coupling
 from .permutation import stratified_permutation_indices, stratified_permute_expression
 from .recipes import run_recipe
-from .spillover import apply_spillover, spillover_matrix
 from .spatial_stats import (
     gearys_c,
     knn_adjacency,
@@ -45,6 +44,7 @@ from .spatial_stats import (
     neighbour_predictive_r2,
     spatial_score_summary,
 )
+from .spillover import apply_spillover, spillover_matrix
 from .truth import ComponentTruth, SimulationResult
 
 __all__ = [

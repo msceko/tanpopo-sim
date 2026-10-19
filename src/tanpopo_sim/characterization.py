@@ -9,7 +9,13 @@ from scipy.sparse.linalg import LinearOperator, svds
 from .metrics import orthonormal_basis
 from .spatial_stats import spatial_score_summary
 from .truth import ComponentTruth
-from .utils import centered_frobenius_energy, get_rng, row_subset_dense, validate_coords, validate_expression
+from .utils import (
+    centered_frobenius_energy,
+    get_rng,
+    row_subset_dense,
+    validate_coords,
+    validate_expression,
+)
 
 
 def _column_means(X) -> np.ndarray:

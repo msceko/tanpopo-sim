@@ -271,7 +271,7 @@ component reinstates it under control. The transfer summary is stored in
 ## Recipes
 
 The same controls are available in JSON recipes. See
-`examples/crohn_like_recipe.json`.
+`recipes/core/real/expr0.050_spatial0.50.json` (and `recipes/README.md` for the full grids).
 
 A within-cell-type component can be specified as:
 
@@ -301,7 +301,7 @@ Simulate:
 
 ```bash
 tanpopo-sim simulate input.h5ad output.h5ad \
-  --recipe examples/crohn_like_recipe.json \
+  --recipe recipes/core/real/expr0.050_spatial0.50.json \
   --layer log1p \
   --output-layer tanpopo_sim
 ```

@@ -6,7 +6,13 @@ from scipy.spatial import cKDTree
 
 from .injection import inject_program_subspace
 from .truth import ComponentTruth
-from .utils import as_column_matrix, get_rng, standardize_columns, validate_coords, validate_expression
+from .utils import (
+    as_column_matrix,
+    get_rng,
+    standardize_columns,
+    validate_coords,
+    validate_expression,
+)
 
 
 def knn_weight_matrix(

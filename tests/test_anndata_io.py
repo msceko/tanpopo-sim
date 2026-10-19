@@ -11,6 +11,7 @@ pytestmark = pytest.mark.skipif(
 
 def test_simulate_adata_stores_truth():
     import anndata as ad
+
     from tanpopo_sim.anndata_io import simulate_adata
 
     rng = np.random.default_rng(13)
