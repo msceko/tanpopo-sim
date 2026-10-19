@@ -7,9 +7,10 @@ import numpy as np
 
 from .fields import generate_fields, generate_samplewise_fields
 from .injection import inject_grouped_program_subspace, inject_program_subspace
-from .loadings import loadings_from_supports, sparse_loadings
+from .loadings import loadings_from_supports, sparse_loadings, target_expressed_genes
 from .niche import simulate_niche_coupling
 from .permutation import stratified_permute_expression
+from .spillover import apply_spillover
 from .truth import SimulationResult
 from .utils import get_rng, validate_coords, validate_expression
 
@@ -22,7 +23,33 @@ def _indices_from_gene_names(gene_names, names) -> np.ndarray:
     return np.asarray([lookup[str(name)] for name in names], dtype=int)
 
 
-def _make_loadings(spec, n_genes, gene_names, n_programs, rng):
+def _target_expressed_pool(spec, context):
+    """Genes the target cells express themselves (tanpopo's --exclude-foreign criterion)."""
+    if context is None:
+        raise ValueError("gene_pool='target_expressed' needs the component's expression context.")
+    cell_type_key = spec.pop("cell_type_key", context.get("cell_type_key"))
+    target = spec.pop("target", context.get("target"))
+    if cell_type_key is None or target is None:
+        raise ValueError(
+            "gene_pool='target_expressed' requires cell_type_key and target "
+            "(taken from within_type/niche components, or given in the loadings spec)."
+        )
+    obs = context["obs"]
+    sample_key = spec.pop("sample_key", None)
+    fine_key = spec.pop("foreign_label_key", None)
+    return target_expressed_genes(
+        context["X"],
+        obs[cell_type_key],
+        target,
+        threshold=float(spec.pop("foreign_threshold", 0.2)),
+        sample_labels=None if sample_key is None else obs[sample_key],
+        fine_labels=None if fine_key is None else obs[fine_key],
+        min_cells=int(spec.pop("min_cells", 20)),
+        expression_quantile=spec.pop("expression_quantile", None),
+    )
+
+
+def _make_loadings(spec, n_genes, gene_names, n_programs, rng, context=None):
     spec = {} if spec is None else dict(spec)
     supports = spec.get("supports")
     if supports is not None:
@@ -44,7 +71,11 @@ def _make_loadings(spec, n_genes, gene_names, n_programs, rng):
         )
 
     gene_pool = spec.get("gene_pool")
-    if gene_pool is not None and gene_pool and isinstance(gene_pool[0], str):
+    if isinstance(gene_pool, str):
+        if gene_pool != "target_expressed":
+            raise ValueError(f"Unknown gene_pool {gene_pool!r}; use 'target_expressed' or a list.")
+        gene_pool = _target_expressed_pool(spec, context)
+    elif gene_pool is not None and gene_pool and isinstance(gene_pool[0], str):
         if gene_names is None:
             raise ValueError("gene_names are required for a named gene_pool.")
         gene_pool = _indices_from_gene_names(gene_names, gene_pool)
@@ -138,15 +169,17 @@ def run_recipe(
 
         if kind in {"global", "within_type", "differential"}:
             rows = np.arange(X.shape[0])
+            context = {"X": result.X, "obs": obs}
             if kind == "within_type":
                 cell_type_key = spec.pop("cell_type_key")
                 target = spec.pop("target")
                 rows = np.flatnonzero(obs[cell_type_key] == target)
                 if rows.size == 0:
                     raise ValueError(f"No rows found for {cell_type_key}={target!r}.")
+                context.update(cell_type_key=cell_type_key, target=target)
 
             V = _make_loadings(
-                spec.pop("loadings", None), X.shape[1], gene_names, n_programs, rng
+                spec.pop("loadings", None), X.shape[1], gene_names, n_programs, rng, context
             )
             Z_rows = _field_matrix(coords, rows, spec.pop("field", None), n_programs, obs, rng)
             Z = np.zeros((X.shape[0], n_programs), dtype=float)
@@ -207,12 +240,14 @@ def run_recipe(
                 raise ValueError(f"No neighbour cells found for {neighbour!r}.")
             neighbour_programs = int(spec.pop("neighbour_programs", n_programs))
             target_programs = int(spec.pop("target_programs", n_programs))
+            context = {"X": result.X, "obs": obs, "cell_type_key": cell_type_key}
             neighbour_V = _make_loadings(
                 spec.pop("neighbour_loadings", None),
                 X.shape[1],
                 gene_names,
                 neighbour_programs,
                 rng,
+                {**context, "target": neighbour},
             )
             target_V = _make_loadings(
                 spec.pop("target_loadings", None),
@@ -220,6 +255,7 @@ def run_recipe(
                 gene_names,
                 target_programs,
                 rng,
+                {**context, "target": target},
             )
             neighbour_Z = _field_matrix(
                 coords,
@@ -272,6 +308,34 @@ def run_recipe(
             for truth in truths.values():
                 truth.metadata.update(spec)
                 result.add_component(truth)
+            continue
+
+        if kind == "spillover":
+            # Measurement process: list it after the biological components it contaminates.
+            cell_type_key = spec.pop("cell_type_key", None)
+            masks = {}
+            for role in ("source", "receiver"):
+                labels = spec.pop(role, None)
+                if labels is None:
+                    masks[role] = None
+                    continue
+                if cell_type_key is None:
+                    raise ValueError("spillover source/receiver labels require cell_type_key.")
+                labels = [labels] if isinstance(labels, str) else list(labels)
+                masks[role] = np.isin(obs[cell_type_key].astype(str), labels)
+            sample_key = spec.pop("sample_key", None)
+            result.X, info = apply_spillover(
+                result.X,
+                coords,
+                fraction=float(spec.pop("fraction", 0.05)),
+                length_scale=float(spec.pop("length_scale", 5.0)),
+                radius=spec.pop("radius", None),
+                sources=masks["source"],
+                receivers=masks["receiver"],
+                sample_labels=None if sample_key is None else obs[sample_key],
+                space=str(spec.pop("space", "log1p")),
+            )
+            result.metadata.setdefault("spillover", {})[name] = info
             continue
 
         raise ValueError(f"Unknown recipe component kind: {kind!r}")

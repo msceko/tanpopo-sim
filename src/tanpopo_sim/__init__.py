@@ -5,6 +5,7 @@ from .characterization import (
     expression_subspace_fraction,
     pca_reference_scores,
     random_projection_reference_scores,
+    scaled_subspace_fractions,
 )
 from .fields import (
     distance_field,
@@ -16,7 +17,12 @@ from .fields import (
     stripe_field,
 )
 from .injection import inject_grouped_program_subspace, inject_program_subspace
-from .loadings import loadings_from_supports, orthonormalize_loadings, sparse_loadings
+from .loadings import (
+    loadings_from_supports,
+    orthonormalize_loadings,
+    sparse_loadings,
+    target_expressed_genes,
+)
 from .metrics import (
     area_under_recovery_curve,
     best_mode_matches,
@@ -31,6 +37,7 @@ from .metrics import (
 from .niche import knn_weight_matrix, neighbour_exposure, simulate_niche_coupling
 from .permutation import stratified_permutation_indices, stratified_permute_expression
 from .recipes import run_recipe
+from .spillover import apply_spillover, spillover_matrix
 from .spatial_stats import (
     gearys_c,
     knn_adjacency,
@@ -43,6 +50,7 @@ from .truth import ComponentTruth, SimulationResult
 __all__ = [
     "ComponentTruth",
     "SimulationResult",
+    "apply_spillover",
     "area_under_recovery_curve",
     "best_mode_matches",
     "characterize_injection",
@@ -71,14 +79,17 @@ __all__ = [
     "recovery_curve",
     "recovery_rank",
     "run_recipe",
+    "scaled_subspace_fractions",
     "simulate_niche_coupling",
     "source_leakage_matrix",
     "sparse_loadings",
     "spatial_score_summary",
+    "spillover_matrix",
     "stratified_permutation_indices",
     "stratified_permute_expression",
     "stripe_field",
     "subspace_overlap",
+    "target_expressed_genes",
 ]
 
 __version__ = "0.2.0"

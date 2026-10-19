@@ -218,6 +218,56 @@ Preferred parameters are:
 changing only spatial variance fraction between groups. This creates a differential
 spatial-covariance alternative without differential mean expression.
 
+Tanpopo's `differential` and `shared` workflows take one file per biological sample.
+After simulating a multi-sample AnnData, write one file per sample with
+
+```bash
+tanpopo-sim split simulated.h5ad per_sample/ --key sample
+```
+
+Each file keeps the full truth (`varm`, `uns`), so group results are evaluated against
+the same injected loadings.
+
+## Realistic truth genes and segmentation spillover
+
+Two recipe features keep the benchmark aligned with how Tanpopo is used on
+cell-type-restricted Xenium data.
+
+**`gene_pool: "target_expressed"`** draws truth genes only from genes the target cells
+genuinely express. A gene is *foreign* when its highest mean over the target labels is
+below `foreign_threshold` (default 0.2) times its highest mean over all labels; it must
+also vary within the target cells. This is the same criterion as `tanpopo
+--exclude-foreign`, so truth is never placed on genes Tanpopo would exclude. Options:
+`foreign_threshold`, `foreign_label_key` (fine states, as `tanpopo --foreign-label-key`),
+`min_cells` (default 20), `expression_quantile` (keep genes at or above that quantile of
+the best target-state mean), and `sample_key` (average label means over samples, as
+multi-sample Tanpopo workflows do). For `within_type` and `niche` components the cell type comes from the
+component; otherwise give `cell_type_key` and `target` in the loadings spec.
+Set `expression_quantile` (e.g. 0.5) for realistic truth. Without it the pool admits genes
+the target barely detects: injection then creates log-expression from nothing (half of
+the cells go negative), and any later spillover can push such a gene across the foreign
+threshold. On Xenium fibroblasts this placed about 10% of the truth mass on genes that
+`--exclude-foreign` removes; with 0.5 the share was 0.
+
+**`kind: "spillover"`** models segmentation spillover, i.e. transcripts of nearby cells
+assigned to a cell. Each source cell keeps `1 - fraction` of its transcripts and gives
+`fraction` to receivers within `radius` (default `3 * length_scale`) with Gaussian
+weights, so per-gene totals are conserved. With the default `space: "log1p"` the
+transfer happens on `expm1(X)`; negative values left by additive injection stay in
+place. Optional keys are `cell_type_key` with `source` / `receiver` labels, and
+`sample_key` (no exchange between samples). Spillover is a measurement process, so list
+it after the biological components. It produces the confounds seen in real data:
+foreign genes in the analysed type, and cross-type modes with mirror cosine near one.
+Whole-vector permutation of the background scrambles the real spillover, and this
+component reinstates it under control. The transfer summary is stored in
+`uns["tanpopo_sim"]["metadata_json"]` under `spillover`.
+
+```json
+{"name": "segmentation", "kind": "spillover", "cell_type_key": "CellAnnotation.Level0",
+ "source": ["Macrophages", "Epithelium"], "receiver": "Fibroblasts",
+ "fraction": 0.05, "length_scale": 5.0}
+```
+
 ## Recipes
 
 The same controls are available in JSON recipes. See
@@ -287,6 +337,23 @@ tanpopo-sim evaluate-subspace result.h5ad \
 
 The command reports recovery across the entire retained spectrum rather than assuming
 the injected programs should be the first modes.
+
+For Tanpopo results two companion `var` columns are used automatically (override with
+`--included-key` / `--scale-key`, or pass `none`):
+
+- `<prefix>_gene_included` (written by every Tanpopo program workflow) marks genes that
+  could carry a loading. The report adds `truth_mass_on_excluded_genes` and an
+  `attainable` block, which holds the same metrics for the truth restricted to those
+  genes. Use it to separate "the method missed it" from "the analysis excluded it".
+- `<prefix>_gene_scale` (written when `--scale-exponent > 0`) means the stored loadings
+  are projection weights. They are converted to expression patterns
+  (`loadings / scale^2`) before comparison, because the truth `V` is a pattern. The
+  JSON field `estimated_representation` records this.
+
+`characterize-injection` also reports
+`subspace_variance_fraction_after_by_scale_exponent`. This is the truth's share of
+expression energy after Tanpopo's gene scaling with alpha 0, 0.5 and 1, i.e. how strong
+the truth is at each `--scale-exponent`.
 
 ## Principal benchmark design
 

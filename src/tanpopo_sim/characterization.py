@@ -116,6 +116,35 @@ def expression_subspace_fraction(X, loadings, *, rows=None) -> float:
     return subspace_energy / total_energy if total_energy > 0 else 0.0
 
 
+def scaled_subspace_fractions(X, loadings, *, rows=None, exponents=(0.0, 0.5, 1.0)) -> dict:
+    """Truth energy fraction after tanpopo's gene scaling ``variance ** (-alpha / 2)``.
+
+    Scaling maps the injected direction ``V`` to ``diag(scale) V``; this is the share of
+    scaled expression energy in that subspace, i.e. how strong the truth is for
+    ``tanpopo --scale-exponent alpha`` (alpha = 0 reproduces the unscaled fraction).
+    """
+    X = validate_expression(X)
+    if rows is not None:
+        X = X[np.asarray(rows, dtype=int)]
+    V = orthonormal_basis(loadings)
+    if sp.issparse(X):
+        mean = np.asarray(X.mean(axis=0)).ravel()
+        variance = np.asarray(X.multiply(X).mean(axis=0)).ravel() - mean**2
+    else:
+        variance = np.asarray(X, dtype=float).var(axis=0)
+    out = {}
+    for alpha in exponents:
+        scale = np.zeros_like(variance)
+        keep = variance > 1e-12
+        scale[keep] = variance[keep] ** (-0.5 * float(alpha))
+        Xs = X @ sp.diags(scale) if sp.issparse(X) else np.asarray(X, dtype=float) * scale
+        pattern = scale[:, None] * V
+        out[f"{float(alpha):g}"] = (
+            expression_subspace_fraction(Xs, pattern) if np.any(pattern) else 0.0
+        )
+    return out
+
+
 def _percentiles(values: np.ndarray, reference: np.ndarray) -> np.ndarray:
     values = np.asarray(values, dtype=float)
     reference = np.asarray(reference, dtype=float)
@@ -222,6 +251,8 @@ def characterize_injection(
         X_simulated, V, rows=active_rows
     )
 
+    scaled_fractions = scaled_subspace_fractions(X_simulated, V, rows=active_rows)
+
     result = {
         "component": truth.name,
         "kind": truth.kind,
@@ -231,6 +262,7 @@ def characterize_injection(
         "expression": {
             "subspace_variance_fraction_before": float(baseline_fraction),
             "subspace_variance_fraction_after": float(simulated_fraction),
+            "subspace_variance_fraction_after_by_scale_exponent": scaled_fractions,
             "program_variance_before": baseline_variance.tolist(),
             "program_variance_after": simulated_variance.tolist(),
             "score_change_variance": np.var(delta, axis=0, ddof=0).tolist(),

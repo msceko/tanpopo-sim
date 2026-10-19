@@ -105,3 +105,94 @@ def sparse_loadings(
     return loadings_from_supports(
         n_genes, supports, positive=positive, rng=generator
     )
+
+
+def _valid_labels(labels) -> np.ndarray:
+    labels = np.asarray(labels)
+    if labels.dtype.kind in "fO":
+        return np.asarray(
+            [not (x is None or (isinstance(x, float) and np.isnan(x))) for x in labels.tolist()]
+        )
+    return np.ones(labels.shape[0], dtype=bool)
+
+
+def _averaged_means(X, labels, valid, samples, min_cells, rows=None):
+    """Label means per sample (labels with >= min_cells cells), averaged over samples."""
+    totals: dict[str, np.ndarray] = {}
+    counts: dict[str, int] = {}
+    names = np.asarray(labels).astype(str)
+    use = valid if rows is None else (valid & rows)
+    for sample in np.unique(samples):
+        in_sample = use & (samples == sample)
+        for label in np.unique(names[in_sample]):
+            idx = np.flatnonzero(in_sample & (names == label))
+            if idx.size < max(int(min_cells), 1):
+                continue
+            totals[label] = totals.get(label, 0.0) + np.asarray(X[idx].mean(axis=0)).ravel()
+            counts[label] = counts.get(label, 0) + 1
+    return {label: totals[label] / counts[label] for label in totals}
+
+
+def target_expressed_genes(
+    X,
+    labels,
+    target_labels,
+    *,
+    threshold: float = 0.2,
+    sample_labels=None,
+    fine_labels=None,
+    min_cells: int = 20,
+    expression_quantile: float | None = None,
+    eps: float = 1e-12,
+) -> np.ndarray:
+    """Indices of genes the target cells genuinely express (not via contamination).
+
+    A gene is *foreign* when its best target population reaches less than
+    ``threshold`` times the best population overall (populations with at least
+    ``min_cells`` cells). Populations are labels or, with ``fine_labels``, fine states
+    split into those of target cells and those of all other cells. With ``sample_labels``, means
+    are averaged over the samples containing the label. This is exactly
+    ``tanpopo.data.foreign_gene_mask`` (``tanpopo --exclude-foreign
+    [--foreign-label-key]``). Genes must also vary within the target cells of at least
+    one sample, as tanpopo requires for a non-zero loading. ``expression_quantile``
+    optionally keeps only genes whose best target-population mean is at or above that
+    quantile of the remaining pool.
+    """
+    import scipy.sparse as sp
+
+    labels = np.asarray(labels)
+    n = labels.shape[0]
+    valid = _valid_labels(labels)
+    samples = np.zeros(n, dtype=int) if sample_labels is None else np.asarray(sample_labels)
+    targets = {str(x) for x in np.atleast_1d(target_labels)}
+    X = sp.csr_matrix(X) if sp.issparse(X) else np.asarray(X, dtype=float)
+    in_target = valid & np.isin(labels.astype(str), list(targets))
+    if fine_labels is None:
+        coarse = _averaged_means(X, labels, valid, samples, min_cells)
+        inside = [coarse[label] for label in coarse if label in targets]
+        everything = list(coarse.values())
+    else:
+        fine_labels = np.asarray(fine_labels)
+        fine_valid = _valid_labels(fine_labels)
+        inside = list(_averaged_means(X, fine_labels, fine_valid, samples, min_cells, rows=in_target).values())
+        outside = _averaged_means(X, fine_labels, fine_valid, samples, min_cells, rows=valid & ~in_target)
+        everything = inside + list(outside.values())
+    if not inside:
+        raise ValueError(f"No cells found for target labels {sorted(targets)}.")
+    top = np.vstack(everything).max(axis=0)
+    target_top = np.vstack(inside).max(axis=0)
+    expressed = np.zeros(X.shape[1], dtype=bool)
+    for sample in np.unique(samples):
+        idx = np.flatnonzero(in_target & (samples == sample))
+        if idx.size == 0:
+            continue
+        sub = X[idx]
+        mean = np.asarray(sub.mean(axis=0)).ravel()
+        sq = sub.multiply(sub).mean(axis=0) if sp.issparse(sub) else (sub**2).mean(axis=0)
+        expressed |= (np.asarray(sq).ravel() - mean**2) > eps
+    foreign = (top > 0) & (target_top < float(threshold) * top)
+    pool = np.flatnonzero(expressed & ~foreign)
+    if expression_quantile is not None and pool.size:
+        cutoff = np.quantile(target_top[pool], float(expression_quantile))
+        pool = pool[target_top[pool] >= cutoff]
+    return pool

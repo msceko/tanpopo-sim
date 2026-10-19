@@ -8,7 +8,7 @@ from typing import Annotated
 import numpy as np
 import typer
 
-from .anndata_io import component_truth_from_adata, read_h5ad, simulate_adata
+from .anndata_io import _slug, component_truth_from_adata, read_h5ad, simulate_adata
 from .characterization import characterize_injection
 from .metrics import (
     area_under_recovery_curve,
@@ -246,32 +246,27 @@ def inject_niche_command(
     )
 
 
-@app.command("evaluate-subspace")
-def evaluate_subspace_command(
-    input_path: Annotated[
-        Path, typer.Argument(help="AnnData containing true and estimated loadings")
-    ],
-    true_key: Annotated[str, typer.Option(help="True adata.varm key")],
-    estimated_key: Annotated[str, typer.Option(help="Estimated adata.varm key")],
-    max_rank: Annotated[
-        int | None, typer.Option(help="Maximum estimated rank to evaluate")
-    ] = None,
-    threshold: Annotated[float, typer.Option(help="Additional recovery threshold")] = 0.9,
-    curve_csv: Annotated[Path | None, typer.Option(help="Optional recovery-curve CSV")] = None,
-    output_json: Annotated[Path | None, typer.Option(help="Optional JSON output path")] = None,
-):
-    """Evaluate truth anywhere in the retained estimated spectrum, not only the first k modes."""
-    adata = read_h5ad(input_path)
-    if true_key not in adata.varm or estimated_key not in adata.varm:
-        raise typer.BadParameter("Both --true-key and --estimated-key must exist in adata.varm")
-    true = np.asarray(adata.varm[true_key])
-    estimated = np.asarray(adata.varm[estimated_key])
-    M = estimated.shape[1] if max_rank is None else min(max_rank, estimated.shape[1])
-    retained = estimated[:, :M]
-    curve = recovery_curve(true, retained)
+def _var_column(adata, estimated_key: str, explicit: str | None, suffix: str) -> str | None:
+    """Explicit var column, or tanpopo's companion column for ``estimated_key``."""
+    if explicit is not None:
+        if explicit.lower() == "none":
+            return None
+        if explicit not in adata.var:
+            raise typer.BadParameter(f"adata.var[{explicit!r}] was not found.")
+        return explicit
+    for ending in ("_gene_loadings", "_loadings"):
+        if estimated_key.endswith(ending):
+            candidate = f"{estimated_key[: -len(ending)]}_{suffix}"
+            return candidate if candidate in adata.var else None
+    return None
+
+
+def _recovery_metrics(true: np.ndarray, retained: np.ndarray, threshold: float) -> dict:
+    M = retained.shape[1]
     same_rank = min(orthonormal_basis(true).shape[1], M)
     best = best_mode_matches(true, retained)
-    result = {
+    curve = recovery_curve(true, retained)
+    return {
         "true_rank": int(orthonormal_basis(true).shape[1]),
         "estimated_modes_evaluated": int(M),
         "subspace_overlap_first_true_rank": (
@@ -293,6 +288,77 @@ def evaluate_subspace_command(
             {"rank": int(rank), "subspace_overlap": float(overlap)} for rank, overlap in curve
         ],
     }
+
+
+@app.command("evaluate-subspace")
+def evaluate_subspace_command(
+    input_path: Annotated[
+        Path, typer.Argument(help="AnnData containing true and estimated loadings")
+    ],
+    true_key: Annotated[str, typer.Option(help="True adata.varm key")],
+    estimated_key: Annotated[str, typer.Option(help="Estimated adata.varm key")],
+    max_rank: Annotated[
+        int | None, typer.Option(help="Maximum estimated rank to evaluate")
+    ] = None,
+    threshold: Annotated[float, typer.Option(help="Additional recovery threshold")] = 0.9,
+    curve_csv: Annotated[Path | None, typer.Option(help="Optional recovery-curve CSV")] = None,
+    output_json: Annotated[Path | None, typer.Option(help="Optional JSON output path")] = None,
+    included_key: Annotated[
+        str | None,
+        typer.Option(
+            help="adata.var boolean column of genes the method could load on; default: "
+            "tanpopo's <estimated prefix>_gene_included when present, 'none' to disable"
+        ),
+    ] = None,
+    scale_key: Annotated[
+        str | None,
+        typer.Option(
+            help="adata.var gene-scale column; estimates are converted from projection "
+            "weights to expression patterns (loadings / scale^2). Default: tanpopo's "
+            "<estimated prefix>_gene_scale when present, 'none' to disable"
+        ),
+    ] = None,
+):
+    """Evaluate truth anywhere in the retained estimated spectrum, not only the first k modes.
+
+    With tanpopo results this also reports *attainable* recovery: truth restricted to the
+    genes tanpopo could use (``--exclude-foreign`` and unexpressed genes removed).
+    """
+    adata = read_h5ad(input_path)
+    if true_key not in adata.varm or estimated_key not in adata.varm:
+        raise typer.BadParameter("Both --true-key and --estimated-key must exist in adata.varm")
+    true = np.asarray(adata.varm[true_key])
+    estimated = np.asarray(adata.varm[estimated_key], dtype=float)
+    included_col = _var_column(adata, estimated_key, included_key, "gene_included")
+    scale_col = _var_column(adata, estimated_key, scale_key, "gene_scale")
+    if scale_col is not None:
+        scale = np.asarray(adata.var[scale_col], dtype=float)
+        inverse = np.divide(1.0, scale**2, out=np.zeros_like(scale), where=scale > 0)
+        estimated = estimated * inverse[:, None]
+    M = estimated.shape[1] if max_rank is None else min(max_rank, estimated.shape[1])
+    retained = estimated[:, :M]
+    result = {
+        "estimated_representation": "pattern" if scale_col is not None else "loadings",
+        **_recovery_metrics(true, retained, threshold),
+    }
+    curve = recovery_curve(true, retained)
+    if included_col is not None:
+        included = np.asarray(adata.var[included_col]).astype(bool)
+        Q = orthonormal_basis(true)
+        rank = max(Q.shape[1], 1)
+        attainable = np.where(included[:, None], true, 0.0)
+        result.update(
+            {
+                "included_key": included_col,
+                "n_genes_excluded": int((~included).sum()),
+                "truth_mass_on_excluded_genes": float(np.square(Q[~included]).sum() / rank),
+                "attainable": (
+                    _recovery_metrics(attainable, retained, threshold)
+                    if np.any(attainable)
+                    else None
+                ),
+            }
+        )
     if curve_csv is not None:
         with curve_csv.open("w", newline="") as handle:
             writer = csv.writer(handle)
@@ -345,6 +411,28 @@ def characterize_injection_command(
     if output_json is not None:
         output_json.write_text(text + "\n")
     typer.echo(text)
+
+
+@app.command("split")
+def split_command(
+    input_path: Annotated[Path, typer.Argument(help="Simulated .h5ad")],
+    output_dir: Annotated[Path, typer.Argument(help="Directory for one .h5ad per level")],
+    key: Annotated[str, typer.Option(help="obs column defining biological samples")],
+):
+    """Write one file per sample so multi-sample recipes feed tanpopo shared/differential.
+
+    Every file keeps the full gene set, the truth loadings (varm) and simulation metadata
+    (uns), so tanpopo's group results can be evaluated against the same truth.
+    """
+    adata = read_h5ad(input_path)
+    if key not in adata.obs:
+        raise typer.BadParameter(f"adata.obs[{key!r}] was not found.")
+    output_dir.mkdir(parents=True, exist_ok=True)
+    values = np.asarray(adata.obs[key]).astype(str)
+    for level in np.unique(values):
+        path = output_dir / f"{input_path.stem}_{_slug(level)}.h5ad"
+        adata[values == level].copy().write_h5ad(path)
+        typer.echo(f"{level}\t{path}")
 
 
 if __name__ == "__main__":
