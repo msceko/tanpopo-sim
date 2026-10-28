@@ -170,7 +170,8 @@ def run_recipe(
         if kind in {"global", "within_type", "differential"}:
             rows = np.arange(X.shape[0])
             context = {"X": result.X, "obs": obs}
-            if kind == "within_type":
+            # Differential components may also be restricted to one cell type.
+            if kind == "within_type" or (kind == "differential" and "cell_type_key" in spec):
                 cell_type_key = spec.pop("cell_type_key")
                 target = spec.pop("target")
                 rows = np.flatnonzero(obs[cell_type_key] == target)

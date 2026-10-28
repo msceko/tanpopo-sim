@@ -46,3 +46,36 @@ def test_recipe_combines_permutation_within_and_differential_components():
     fib_truth = result.components["fib"]
     assert fib_truth.active_rows[obs["cell_type"] == "fib"].all()
     assert not fib_truth.active_rows[obs["cell_type"] == "mac"].any()
+
+
+def test_differential_component_honours_cell_type_and_program_weights():
+    rng = np.random.default_rng(13)
+    n, g = 160, 40
+    X = rng.normal(size=(n, g))
+    coords = rng.uniform(size=(n, 2))
+    obs = {
+        "cell_type": np.tile(np.repeat(["fib", "mac"], 20), 4),
+        "condition": np.repeat(["A", "B"], 80),
+    }
+    recipe = {
+        "seed": 3,
+        "components": [
+            {
+                "name": "diff",
+                "kind": "differential",
+                "cell_type_key": "cell_type",
+                "target": "fib",
+                "condition_key": "condition",
+                "n_programs": 2,
+                "spatial_variance_fraction_by_condition": {"A": 0.6, "B": 0.0},
+                "expression_variance_fraction": 0.05,
+                "program_weights": [2.0, 1.0],
+                "loadings": {"genes_per_program": 5},
+            }
+        ],
+    }
+    result = run_recipe(X, coords, obs, recipe)
+    active = result.components["diff"].active_rows
+    assert active[obs["cell_type"] == "fib"].all()
+    assert not active[obs["cell_type"] == "mac"].any()
+    np.testing.assert_array_equal(result.X[obs["cell_type"] == "mac"], X[obs["cell_type"] == "mac"])
