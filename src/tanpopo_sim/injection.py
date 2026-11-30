@@ -293,7 +293,11 @@ def inject_grouped_program_subspace(
     name: str = "differential_program",
     rng: int | np.random.Generator | None = None,
 ) -> tuple[object, ComponentTruth]:
-    """Inject the same gene programs with group-specific spatial strengths."""
+    """Inject the same gene programs with group-specific spatial strengths.
+
+    Groups are matched as strings, so recipe (JSON) keys match numeric label columns too.
+    Raises if no active row belongs to any group of the mapping.
+    """
     if spatial_fraction_by_group is not None and spatial_variance_fraction_by_group is not None:
         raise ValueError("Specify only one grouped spatial-strength parameterization.")
     grouped = (
@@ -310,6 +314,7 @@ def inject_grouped_program_subspace(
     groups = np.asarray(group_labels)
     if groups.ndim != 1 or groups.shape[0] != X.shape[0]:
         raise ValueError("group_labels must contain one value per row in X.")
+    groups = groups.astype(str)
     Z = as_column_matrix(spatial_scores, n_rows=X.shape[0])
     V = orthonormalize_loadings(loadings)
     result = X
@@ -319,7 +324,7 @@ def inject_grouped_program_subspace(
     per_group_metadata = {}
 
     for group, strength in grouped.items():
-        group_rows = rows_all[groups[rows_all] == group]
+        group_rows = rows_all[groups[rows_all] == str(group)]
         if group_rows.size == 0:
             continue
         kwargs = (
@@ -346,6 +351,11 @@ def inject_grouped_program_subspace(
         combined_spatial[group_rows] = component.spatial_scores[group_rows]
         active[group_rows] = True
         per_group_metadata[str(group)] = component.metadata
+    if not active.any():
+        raise ValueError(
+            f"No active row has a group in {sorted(map(str, grouped))}; "
+            f"group_labels hold {sorted(set(groups[rows_all]))[:10]}."
+        )
 
     truth = ComponentTruth(
         name=name,

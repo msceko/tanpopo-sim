@@ -19,7 +19,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["pytest>=8", "ruff>=0.6", "build>=1"]
-# benchmarks/cohort_benchmark.py fits tanpopo in memory (install tanpopo from ../pkg).
+# ../scripts/cohort_benchmark.py fits tanpopo in memory (install tanpopo from ../pkg).
 benchmark = ["tanpopo", "pandas>=2.0"]
 
 [project.scripts]

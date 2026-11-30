@@ -74,7 +74,7 @@ rather than a changed experimental condition.
 
 ```bash
 tanpopo-sim simulate RUN1_SLIDE1_S2.h5ad RUN1_SLIDE1_S2_sim.h5ad \
-  --recipe figure1_recipes/core/permuted/expr0.025_spatial0.50.json
+  --recipe recipes/core/permuted/expr0.025_spatial0.50.json
 ```
 
 Then run global and fibroblast-conditioned Tanpopo exactly as in the manuscript plan.

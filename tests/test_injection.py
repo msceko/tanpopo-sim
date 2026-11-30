@@ -75,3 +75,23 @@ def test_expression_variance_fraction_controls_program_strength():
     assert abs(truth.metadata["expression_variance_fraction_after"] - 0.10) < 1e-8
     np.testing.assert_allclose(truth.metadata["spatial_variance_fraction"], [0.49, 0.49])
     assert X_sim.shape == X.shape
+
+
+def test_grouped_injection_matches_numeric_labels_and_rejects_unknown_groups():
+    import pytest
+
+    from tanpopo_sim.injection import inject_grouped_program_subspace
+
+    rng = np.random.default_rng(8)
+    X = rng.normal(size=(60, 20))
+    V = sparse_loadings(20, 1, 5, rng=2)
+    Z = rng.normal(size=(60, 1))
+    groups = np.repeat([1, 2], 30)  # numeric labels; recipe keys are JSON strings
+    _, truth = inject_grouped_program_subspace(
+        X, V, Z, groups, spatial_variance_fraction_by_group={"1": 0.5, "2": 0.0}, rng=3
+    )
+    assert truth.active_rows.all()
+    with pytest.raises(ValueError, match="No active row"):
+        inject_grouped_program_subspace(
+            X, V, Z, groups, spatial_variance_fraction_by_group={"A": 0.5}, rng=3
+        )
